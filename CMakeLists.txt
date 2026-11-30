@@ -27,10 +27,10 @@ target_link_libraries(pathfinding PUBLIC pathfinding_map math_utils)
 
 add_library(visualization src/visualization.cpp)
 target_include_directories(visualization PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(visualization PUBLIC pathfinding_map math_utils)
+target_link_libraries(visualization PUBLIC pathfinding)
 
 add_executable(pathfind src/main.cpp)
-target_link_libraries(pathfind PRIVATE pathfinding visualization)
+target_link_libraries(pathfind PRIVATE visualization)  # also brings in pathfinding
 
 include(CTest)
 if(BUILD_TESTING)

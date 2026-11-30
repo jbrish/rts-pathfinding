@@ -1,7 +1,11 @@
 {
   "map": "default_map",
-  "paths": [
+  "units": [
     {
+      "unit": 0,
+      "target_id": 0,
+      "spawn_time": 0,
+      "arrival_time": 95,
       "start": {
         "x": 0,
         "y": 25
@@ -10,7 +14,8 @@
         "x": 30,
         "y": 8
       },
-      "moves": 95,
+      "steps": 95,
+      "waits": 0,
       "path": [
         {
           "x": 0,

@@ -1,7 +1,9 @@
 #include "pathfinding/map.h"
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <sstream>
 #include <utility>
@@ -56,6 +58,17 @@ const nlohmann::json& requireNonEmptyArray(const nlohmann::json& object, const c
     return object.at(key);
 }
 
+// Formats a target id as its map value, e.g. 1 -> "0.51".
+std::string targetLabel(const TilesetValues& values, int id) {
+    std::ostringstream out;
+    out << std::fixed << std::setprecision(2) << values.target + id * kTargetIdStep;
+    return out.str();
+}
+
+std::string describe(GridIndex index) {
+    return "row " + std::to_string(index.row) + ", col " + std::to_string(index.col);
+}
+
 std::string formatValue(double value) {
     std::ostringstream out;
     out << value;
@@ -88,7 +101,16 @@ std::optional<TileType> tileTypeFromValue(double value, const std::string& tiles
     if (matches(value, values->ground)) return TileType::Ground;
     if (matches(value, values->elevated)) return TileType::Elevated;
     if (matches(value, values->start)) return TileType::Start;
-    if (matches(value, values->target)) return TileType::Target;
+    if (targetIdFromValue(value, tileset)) return TileType::Target;
+    return std::nullopt;
+}
+
+std::optional<int> targetIdFromValue(double value, const std::string& tileset) {
+    const TilesetValues* values = findTilesetValues(tileset);
+    if (!values) return std::nullopt;
+    for (int id = 0; id < kMaxTargets; ++id) {
+        if (matches(value, values->target + id * kTargetIdStep)) return id;
+    }
     return std::nullopt;
 }
 
@@ -174,7 +196,7 @@ Grid parseMap(const nlohmann::json& map, InvalidTilePolicy policy) {
     // Tiles.
     std::vector<std::vector<TileType>> tiles(height, std::vector<TileType>(width, TileType::Ground));
     std::optional<GridIndex> start;
-    std::vector<GridIndex> targets;
+    std::vector<std::pair<int, GridIndex>> targets;  // (target id, location)
 
     for (std::size_t row = 0; row < height; ++row) {
         for (std::size_t col = 0; col < width; ++col) {
@@ -206,7 +228,14 @@ Grid parseMap(const nlohmann::json& map, InvalidTilePolicy policy) {
                 }
                 start = GridIndex{row, col};
             } else if (*type == TileType::Target) {
-                targets.push_back(GridIndex{row, col});
+                const int id = *targetIdFromValue(value, tilesetName);
+                for (const auto& [otherId, otherIndex] : targets) {
+                    if (otherId == id) {
+                        throw MapLoadError("duplicate target " + targetLabel(*tileValues, id) + " at " +
+                                           describe(otherIndex) + " and " + where);
+                    }
+                }
+                targets.emplace_back(id, GridIndex{row, col});
             }
 
             tiles[row][col] = *type;
@@ -221,7 +250,21 @@ Grid parseMap(const nlohmann::json& map, InvalidTilePolicy policy) {
         throw MapLoadError("map has no target tile (value " + formatValue(tileValues->target) + ")");
     }
 
-    return Grid(std::move(tiles), *start, std::move(targets), readMetadata(map, layer, tileset));
+    // Target ids must be 0..N-1 so targetIndices()[i] is target id i.
+    std::sort(targets.begin(), targets.end(),
+              [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::vector<GridIndex> orderedTargets;
+    for (std::size_t i = 0; i < targets.size(); ++i) {
+        const int expectedId = static_cast<int>(i);
+        if (targets[i].first != expectedId) {
+            throw MapLoadError("target ids must be consecutive starting at " +
+                               targetLabel(*tileValues, 0) + "; missing " +
+                               targetLabel(*tileValues, expectedId));
+        }
+        orderedTargets.push_back(targets[i].second);
+    }
+
+    return Grid(std::move(tiles), *start, std::move(orderedTargets), readMetadata(map, layer, tileset));
 }
 
 }  // namespace pathfinding

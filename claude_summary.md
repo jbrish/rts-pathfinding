@@ -340,4 +340,150 @@ None. This turn didn't use planning mode.
 
 ### Claude output
 
-Rewrote [README.md](README.md) with the seven requested sections: Overview, Build and Run, Sample Output (with `data/results/default_map.svg` shown inline), Project Structure, Design Decisions, Third-Party Libraries, and Development (linking to this file). Created this file, `claude_summary.md`, with the session log.
+I rewrote `README.md` with the seven sections and created `claude_summary.md` in the repo root with the session log. Nothing is committed.
+
+**README.md**
+- **Build and Run:** I kept your one-block format with the test command. It's the same four commands that have been run in this session, with no comments or prompt characters. Below it are the usage line, both arguments and the exit codes.
+- **Sample Output:** a shortened copy of the real terminal output, then `data/results/default_map.svg` shown inline with an image link, then one line about the JSON file.
+- **Project Structure:** one line for each tracked file, plus `claude_summary.md`. I left out `notes.txt` and `data/maps/map.json` because they aren't committed, so they aren't really part of the repository.
+- **Design Decisions:** grouped as build, map parsing, pathfinding, coordinates and output. It includes the choices you made while planning: GoogleTest, exactly one start, grid size from `tilewidth` x `tileheight`, A* taking an explicit start and target, and the JSON format.
+- **Third-Party Libraries:** nlohmann/json 3.11.3 and GoogleTest 1.15.2, one sentence each.
+
+**claude_summary.md**
+- Each turn has three labelled parts: your prompt word for word in a quote block, the planning decisions, and my final response for that turn.
+- Planning decisions show each question as a table of options with the chosen one marked ✅. They also include the plan you sent back over copy/pastable commands, and the canvas-size question where you typed your own answer.
+- Tool calls and intermediate steps are left out. Turns that didn't use planning mode say so.
+
+---
+
+## Turn 9: Multi-unit pathfinding
+
+### Prompt
+
+> Add support to the path planning for multiple units moving from the start to one or more targets. Enumerate each unit and pair it with the target. Spawn the units on consecutive time points at the start location. Ensure that each time point only has 1 unit per ground tile. Support M units and N targets where N <= M and M <= the number of ground tiles on the grid (NT). Designate different targets using the successive digits of a target (ie, 0.50, 0.51, 0.52 are 3 different targets).
+
+### Planning decisions
+
+**Question:** What happens to a unit when it reaches its target? This matters when several units share a target (M > N): only one unit can stand on a tile at a time, so if units stay, later units for that target can never arrive.
+
+| Option | Description |
+|---|---|
+| **Despawn on arrival (Recommended)** ✅ | The unit leaves the grid the moment it reaches its target, freeing the tile for the next unit. Each unit's path ends at its target. |
+| Stay on the target | The unit stays on the target tile forever. Only one unit per target can finish; with M > N planning fails, so this effectively requires M == N. |
+
+**Question:** Which multi-unit planning algorithm should be used?
+
+| Option | Description |
+|---|---|
+| **Prioritized space-time A\* (Recommended)** ✅ | Plan units one at a time in spawn order. Each unit runs A* over (tile, time) with Manhattan heuristic and a 'wait' move, avoiding tiles/times already reserved by earlier units. Fast and simple; each unit gets its shortest path given earlier units, but it can fail on very crowded maps where a joint solution exists. |
+| Conflict-Based Search (CBS) | Searches over constraint sets to find a jointly optimal plan (minimum total time). Complete and optimal, but much more code and can be exponentially slow as M grows. |
+
+**Question:** Besides the planning code, should the program and outputs be updated to use multi-unit planning? (No new tests will be written unless you list them.)
+
+| Option | Description |
+|---|---|
+| Library only | Add the map target-id parsing and the multi-unit planner. main.cpp, the text/SVG/JSON outputs, README, and tests stay as they are. |
+| Library + CLI + outputs | Also add a [units] argument to pathfind, print each unit's timed path, and write all units' paths to the SVG and JSON results. |
+| **Other (developer's answer)** ✅ | "Library + CLI + outputs and also render the SVG as an animation of each time step with a frame rate of 3 time steps per second" |
+
+**Plan approved.**
+
+### Claude output
+
+Multi-unit planning works, the CLI and outputs use it, and the animated SVG plays at 3 time steps per second. I checked plans on the default map and on test maps, including the largest allowed unit count, and every one passed. It rebuilds cleanly with no warnings and the 18 existing tests pass. I didn't add tests and nothing is committed.
+
+**The checks that avoid unit collisions never fired in any run.** Every unit leaves the start one step after the one before and takes a shortest path, so each one stays exactly one step behind the unit ahead. Units leave the grid on arrival, so nothing piles up. That means none of these maps forces a wait, and the collision checks haven't actually been tested. They would matter if spawning or arrival rules change later, for example if units stayed on their targets.
+
+**How I checked it:**
+- **Plan checker:** a script read the output JSON and confirmed:
+  - each unit spawns on the start at time k and ends on its assigned target;
+  - every step is a one-tile move or a wait;
+  - no unit is ever on an elevated tile;
+  - no two units share a tile at the same time step;
+  - no two units swap tiles in one step.
+- **Maps it passed on:**
+  - the default map with 1, 5 and 40 units;
+  - a 3-target copy of it with 3, 6, 30 and 673 units;
+  - a small 5 x 3 map with 3, 7 and 13 units.
+- **Animation:** I took browser screenshots at time steps 10 and 40. Units 0–4 move along the route in a column, with the time label above the grid.
+- **Unreachable target:** in my first 3-target map, the tile (2, 2) is walled off from the start, so no plan was found. That's correct, and I moved the target to a reachable tile.
+- **Error cases:** too few or too many units exits with code 2, and duplicate or skipped target numbers fail to load with an error.
+
+**Defaults I chose (the plan listed them):**
+- **Pairing:** unit k spawns at time k and goes to target `k mod N`, so every target gets at least one unit.
+- **Walkable tiles:** the upper limit on units counts every non-elevated tile, which is 673 on the default map. That includes tiles units can't actually reach (only 569 are reachable there).
+- **Swaps:** two units can't trade tiles in one step, since they would pass through each other.
+- **Target numbers:** 0.50 to 0.59, so at most 10 targets. JSON numbers can't tell 0.51 from 0.510, so more digits wouldn't work. Numbers must be unique and consecutive from 0.50.
+
+**What changed:**
+- **Map parsing:** targets are numbered, and `targetIndices()[i]` is target i.
+- **Planner:** `planUnits(grid, M)` plans the units in spawn order. It returns `nullptr` if any unit can't be routed and throws an error if M is out of range. `findPath` is unchanged.
+- **CLI:** a new `[units]` argument, which defaults to the number of targets. It prints each unit's spawn time, arrival time, steps, waits and path. The summary now uses (x, y) for the start and targets, as your earlier question suggested. If no plan is found it still exits with code 0, as the single-unit version did.
+- **Outputs:** the text map draws every unit's path. The SVG shows units as numbered orange circles (you didn't pick a colour) with a `t = k` label above the grid. The JSON has one entry per unit, and `"wait"` appears in its directions.
+- **README:** updated for the new argument, outputs and design. The run command is now `ground 5`, and `data/results/default_map.*` is regenerated from that 5-unit run. I didn't update `claude_summary.md`.
+
+**Size and speed:** 673 units on the 3-target map took about 7 seconds and wrote a 3.5 MB JSON file and a 1.9 MB SVG.
+
+---
+
+## Turn 10: Multi-target map renders in the README
+
+### Prompt
+
+> I've added a default_map_multi_target.json file to the data section. In the readme, include a static render svg for the single target map using the default algorithm. Also include a render of the solution for 7 units randomly assigned to the targets on the multi-target map. Increase the render speed to 8 movements per second
+
+### Planning decisions
+
+This turn didn't use planning mode. Claude asked these questions partway through, after finding that one target in the new map can't be reached.
+
+**Question:** In default_map_multi_target.json, target 0.51 at (x=12, y=1) can't be reached from the start (it's in a walled-off pocket). Right now planUnits returns no plan for the whole group if any target is unreachable. How should this be handled?
+
+| Option | Description |
+|---|---|
+| **Skip unreachable targets (Recommended)** ✅ | Print a warning naming the unreachable target(s) and assign units only to reachable targets. The 7-unit run uses targets 0.50, 0.52, 0.53, 0.54. |
+| Per-unit failure | Assign as usual; units whose target is unreachable get no path (null) and don't spawn-block others. Other units are still planned and rendered. |
+| I'll fix the map | Keep the current behavior (no plan if any target is unreachable). I'll edit the map so 0.51 is reachable, then you render it. |
+
+**Question:** For random assignment, should every (usable) target get at least one unit?
+
+| Option | Description |
+|---|---|
+| **Yes, cover every target (Recommended)** ✅ | Each target gets one unit, the remaining M − N units get random targets, then the order is shuffled. Matches the N ≤ M rule. |
+| No, fully independent | Each unit picks a target uniformly at random; some targets may get no units. |
+
+### Claude output
+
+The README now shows a static render of the single-target map and an animated render of 7 randomly paired units on your multi-target map, and animations play at 8 time steps per second. It builds without warnings and the 18 existing tests pass. I didn't add tests and nothing is committed.
+
+**Target 0.51 at (12, 1) in your new map can't be reached.** It sits in a walled-off pocket at the top left. As you chose, it's skipped with a warning, and the 7 units are shared among the other 4 targets. If you meant it to be reachable, the map needs an opening into that pocket.
+
+**What changed:**
+- **Static render:** every run now also writes `data/results/<map>_static.svg`: the same picture without units or the time label. The README shows `default_map_static.svg`, made with the default settings (`ground`, 1 unit).
+- **Random pairing:** two new optional arguments, `[roundrobin|random] [seed]`, which default to `roundrobin` and `0`.
+  - `random` first gives each reachable target one unit, then sends the remaining units to random targets, then shuffles the order.
+  - The fixed default seed means the README command always gives the same picture, and the same seed gives the same pairing on any compiler.
+- **Multi-target render:** `./build/pathfind data/maps/default_map_multi_target.json ground 7 random` sends 2 units to target 0, 2 to target 2, 1 to target 3 and 2 to target 4. The README shows the animated SVG and a shortened copy of the terminal output. The new map also has the unknown `0` tile, so it needs `ground` too.
+- **Speed:** 8 steps per second, so the 7-unit loop takes about 12.6 seconds.
+- **README:** the commands now build both renders, and I updated the usage, sample output, file list and design decisions. `claude_summary.md` is unchanged.
+
+**How I checked it:**
+- **Plans:** the plan checker passed on both README runs and on 9-unit random runs with seeds 1–3. Each of those seeds covered every reachable target.
+- **Renders:** I looked at the static SVG and at a browser screenshot of the animation at step 12.
+
+`default_map.svg` and `default_map.json` were regenerated from the 1-unit default run, so they replace the committed 5-unit versions. Your new map file and the four new result files are untracked.
+
+---
+
+## Turn 11: Update this log
+
+### Prompt
+
+> Update the claude_summary document
+
+### Planning decisions
+
+None. This turn didn't use planning mode.
+
+### Claude output
+
+Updated `claude_summary.md`: replaced the short Turn 8 output with the full response, and added Turns 9–11.

@@ -1,6 +1,8 @@
 #include "pathfinding/visualization.h"
 
+#include <algorithm>
 #include <cstddef>
+#include <sstream>
 
 #include <nlohmann/json.hpp>
 
@@ -9,13 +11,16 @@ namespace pathfinding {
 namespace {
 
 // SVG layout and colors.
-constexpr int kTileSize = 20;          // pixels per tile
-constexpr int kPadding = 2;            // keeps the boundary stroke inside the image
+constexpr int kTileSize = 20;      // pixels per tile
+constexpr int kPadding = 2;        // keeps the boundary stroke inside the image
+constexpr int kHeaderHeight = 24;  // strip above the grid for the time step label
+constexpr double kStepsPerSecond = 8.0;
 constexpr const char* kGroundColor = "#ffffff";
 constexpr const char* kElevatedColor = "#2e7d32";
 constexpr const char* kTileOutlineColor = "#d9d9d9";
 constexpr const char* kBoundaryColor = "#000000";
 constexpr const char* kRouteColor = "#1f5fd6";  // start, target, and path
+constexpr const char* kUnitColor = "#e8710a";
 
 bool isOnGrid(const Grid& grid, Position p) {
     return p.x >= 0 && p.y >= 0 && static_cast<std::size_t>(p.x) < grid.width() &&
@@ -27,7 +32,16 @@ double tileCenter(int index) {
     return index * kTileSize + kTileSize / 2.0;
 }
 
+Position toPosition(GridIndex index) {
+    return {static_cast<int>(index.col), static_cast<int>(index.row)};
+}
+
+int arrivalTime(const UnitPlan& plan) {
+    return plan.spawnTime + static_cast<int>(plan.path.size()) - 1;
+}
+
 const char* directionName(Position from, Position to) {
+    if (to == from) return "wait";
     if (to.x == from.x + 1 && to.y == from.y) return "right";
     if (to.x == from.x - 1 && to.y == from.y) return "left";
     if (to.y == from.y + 1 && to.x == from.x) return "down";
@@ -39,9 +53,35 @@ nlohmann::ordered_json toJson(Position p) {
     return {{"x", p.x}, {"y", p.y}};
 }
 
+// Animation helper: start of frame k as a fraction of the loop.
+std::string keyTime(int frame, int frameCount) {
+    std::ostringstream out;
+    out << static_cast<double>(frame) / frameCount;
+    return out.str();
+}
+
+// Discrete visibility animation: visible during frames [first, last], hidden otherwise.
+void writeVisibilityAnimation(std::ostream& out, int first, int last, int frameCount, const std::string& dur) {
+    std::string values;
+    std::string keyTimes;
+    if (first > 0) {
+        values = "hidden;visible";
+        keyTimes = "0;" + keyTime(first, frameCount);
+    } else {
+        values = "visible";
+        keyTimes = "0";
+    }
+    if (last + 1 < frameCount) {
+        values += ";hidden";
+        keyTimes += ";" + keyTime(last + 1, frameCount);
+    }
+    out << "<animate attributeName=\"visibility\" values=\"" << values << "\" keyTimes=\"" << keyTimes
+        << "\" dur=\"" << dur << "\" calcMode=\"discrete\" repeatCount=\"indefinite\"/>";
+}
+
 }  // namespace
 
-void printPath(std::ostream& out, const Grid& grid, const std::vector<Position>* path) {
+void printPaths(std::ostream& out, const Grid& grid, const std::vector<UnitPlan>* plans) {
     std::vector<std::string> rows(grid.height(), std::string(grid.width(), ' '));
     for (std::size_t row = 0; row < grid.height(); ++row) {
         for (std::size_t col = 0; col < grid.width(); ++col) {
@@ -54,11 +94,13 @@ void printPath(std::ostream& out, const Grid& grid, const std::vector<Position>*
         }
     }
 
-    if (path) {
-        for (const Position& p : *path) {
-            if (!isOnGrid(grid, p)) continue;
-            char& cell = rows[static_cast<std::size_t>(p.y)][static_cast<std::size_t>(p.x)];
-            if (cell == ' ') cell = 'O';
+    if (plans) {
+        for (const auto& plan : *plans) {
+            for (const Position& p : plan.path) {
+                if (!isOnGrid(grid, p)) continue;
+                char& cell = rows[static_cast<std::size_t>(p.y)][static_cast<std::size_t>(p.x)];
+                if (cell == ' ') cell = 'O';
+            }
         }
     }
 
@@ -70,15 +112,17 @@ void printPath(std::ostream& out, const Grid& grid, const std::vector<Position>*
     out << border << '\n';
 }
 
-void writeSvg(std::ostream& out, const Grid& grid, const std::vector<PathResult>& results) {
+void writeSvg(std::ostream& out, const Grid& grid, const std::vector<UnitPlan>* plans, bool animate) {
     const auto gridWidth = static_cast<int>(grid.width()) * kTileSize;
     const auto gridHeight = static_cast<int>(grid.height()) * kTileSize;
     const int imageWidth = gridWidth + 2 * kPadding;
-    const int imageHeight = gridHeight + 2 * kPadding;
+    const int headerHeight = animate ? kHeaderHeight : kPadding;  // no time label when static
+    const int imageHeight = gridHeight + headerHeight + kPadding;
 
     out << "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"" << imageWidth << "\" height=\""
         << imageHeight << "\" viewBox=\"0 0 " << imageWidth << ' ' << imageHeight << "\">\n";
-    out << "<g transform=\"translate(" << kPadding << ' ' << kPadding << ")\">\n";
+    out << "<rect width=\"100%\" height=\"100%\" fill=\"#ffffff\"/>\n";
+    out << "<g transform=\"translate(" << kPadding << ' ' << headerHeight << ")\">\n";
 
     // Tiles.
     for (std::size_t row = 0; row < grid.height(); ++row) {
@@ -94,60 +138,113 @@ void writeSvg(std::ostream& out, const Grid& grid, const std::vector<PathResult>
     out << "<rect x=\"0\" y=\"0\" width=\"" << gridWidth << "\" height=\"" << gridHeight
         << "\" fill=\"none\" stroke=\"" << kBoundaryColor << "\" stroke-width=\"2\"/>\n";
 
-    for (const auto& result : results) {
-        // Path.
-        if (result.path && result.path->size() > 1) {
+    // Paths.
+    if (plans) {
+        for (const auto& plan : *plans) {
+            if (plan.path.size() < 2) continue;
             out << "<polyline fill=\"none\" stroke=\"" << kRouteColor
                 << "\" stroke-width=\"3\" stroke-dasharray=\"6 4\" stroke-linecap=\"round\" "
                    "stroke-linejoin=\"round\" points=\"";
-            for (std::size_t i = 0; i < result.path->size(); ++i) {
-                const Position& p = (*result.path)[i];
-                out << (i == 0 ? "" : " ") << tileCenter(p.x) << ',' << tileCenter(p.y);
+            for (std::size_t i = 0; i < plan.path.size(); ++i) {
+                out << (i == 0 ? "" : " ") << tileCenter(plan.path[i].x) << ',' << tileCenter(plan.path[i].y);
             }
             out << "\"/>\n";
         }
+    }
 
-        // Start.
-        out << "<circle cx=\"" << tileCenter(result.start.x) << "\" cy=\"" << tileCenter(result.start.y)
-            << "\" r=\"" << kTileSize * 0.35 << "\" fill=\"" << kRouteColor << "\"/>\n";
+    // Start.
+    const Position start = toPosition(grid.startIndex());
+    out << "<circle cx=\"" << tileCenter(start.x) << "\" cy=\"" << tileCenter(start.y) << "\" r=\""
+        << kTileSize * 0.35 << "\" fill=\"" << kRouteColor << "\"/>\n";
 
-        // Target.
-        const double arm = kTileSize * 0.35;
-        const double tx = tileCenter(result.target.x);
-        const double ty = tileCenter(result.target.y);
+    // Targets.
+    const double arm = kTileSize * 0.35;
+    for (const GridIndex& index : grid.targetIndices()) {
+        const Position target = toPosition(index);
+        const double tx = tileCenter(target.x);
+        const double ty = tileCenter(target.y);
         out << "<path d=\"M " << tx - arm << ' ' << ty - arm << " L " << tx + arm << ' ' << ty + arm
             << " M " << tx - arm << ' ' << ty + arm << " L " << tx + arm << ' ' << ty - arm
             << "\" stroke=\"" << kRouteColor << "\" stroke-width=\"3\" stroke-linecap=\"round\"/>\n";
     }
 
+    // Animation: one frame per time step, plus an empty frame before the loop restarts.
+    if (animate && plans && !plans->empty()) {
+        int lastArrival = 0;
+        for (const auto& plan : *plans) lastArrival = std::max(lastArrival, arrivalTime(plan));
+        const int frameCount = lastArrival + 2;
+        std::ostringstream durText;
+        durText << frameCount / kStepsPerSecond << 's';
+        const std::string dur = durText.str();
+
+        for (const auto& plan : *plans) {
+            // Position per frame; before spawning the (hidden) unit sits on its first tile.
+            std::ostringstream values;
+            std::string keyTimes;
+            const auto addFrame = [&](Position p, int frame) {
+                values << (keyTimes.empty() ? "" : ";") << tileCenter(p.x) << ' ' << tileCenter(p.y);
+                keyTimes += (keyTimes.empty() ? "" : ";") + keyTime(frame, frameCount);
+            };
+            if (plan.spawnTime > 0) addFrame(plan.path.front(), 0);
+            for (std::size_t i = 0; i < plan.path.size(); ++i) {
+                addFrame(plan.path[i], plan.spawnTime + static_cast<int>(i));
+            }
+
+            out << "<g visibility=\"hidden\" transform=\"translate(" << tileCenter(plan.path.front().x) << ' '
+                << tileCenter(plan.path.front().y) << ")\">";
+            writeVisibilityAnimation(out, plan.spawnTime, arrivalTime(plan), frameCount, dur);
+            out << "<animateTransform attributeName=\"transform\" type=\"translate\" values=\"" << values.str()
+                << "\" keyTimes=\"" << keyTimes << "\" dur=\"" << dur
+                << "\" calcMode=\"discrete\" repeatCount=\"indefinite\"/>";
+            out << "<circle r=\"" << kTileSize * 0.4 << "\" fill=\"" << kUnitColor
+                << "\" stroke=\"#ffffff\" stroke-width=\"1\"/>";
+            out << "<text text-anchor=\"middle\" dominant-baseline=\"central\" font-family=\"sans-serif\" "
+                   "font-size=\""
+                << kTileSize * 0.45 << "\" fill=\"#ffffff\">" << plan.unit << "</text></g>\n";
+        }
+
+        // Time step label above the grid.
+        for (int frame = 0; frame < frameCount; ++frame) {
+            out << "<text x=\"0\" y=\"" << -kHeaderHeight / 2 << "\" dominant-baseline=\"central\" "
+                << "font-family=\"sans-serif\" font-size=\"14\" visibility=\"hidden\">t = " << frame;
+            writeVisibilityAnimation(out, frame, frame, frameCount, dur);
+            out << "</text>\n";
+        }
+    }
+
     out << "</g>\n</svg>\n";
 }
 
-void writePathsJson(std::ostream& out, const std::string& mapName, const std::vector<PathResult>& results) {
-    nlohmann::ordered_json paths = nlohmann::ordered_json::array();
-    for (const auto& result : results) {
-        nlohmann::ordered_json entry = {
-            {"start", toJson(result.start)},
-            {"target", toJson(result.target)},
-            {"moves", nullptr},
-            {"path", nullptr},
-            {"directions", nullptr},
-        };
-        if (result.path) {
+void writePathsJson(std::ostream& out, const std::string& mapName, const std::vector<UnitPlan>* plans) {
+    nlohmann::ordered_json units = nullptr;
+    if (plans) {
+        units = nlohmann::ordered_json::array();
+        for (const auto& plan : *plans) {
             nlohmann::ordered_json positions = nlohmann::ordered_json::array();
             nlohmann::ordered_json directions = nlohmann::ordered_json::array();
-            for (std::size_t i = 0; i < result.path->size(); ++i) {
-                positions.push_back(toJson((*result.path)[i]));
-                if (i > 0) directions.push_back(directionName((*result.path)[i - 1], (*result.path)[i]));
+            int waits = 0;
+            for (std::size_t i = 0; i < plan.path.size(); ++i) {
+                positions.push_back(toJson(plan.path[i]));
+                if (i == 0) continue;
+                if (plan.path[i] == plan.path[i - 1]) ++waits;
+                directions.push_back(directionName(plan.path[i - 1], plan.path[i]));
             }
-            entry["moves"] = directions.size();
-            entry["path"] = std::move(positions);
-            entry["directions"] = std::move(directions);
+            units.push_back({
+                {"unit", plan.unit},
+                {"target_id", plan.targetId},
+                {"spawn_time", plan.spawnTime},
+                {"arrival_time", arrivalTime(plan)},
+                {"start", toJson(plan.path.front())},
+                {"target", toJson(plan.target)},
+                {"steps", directions.size()},
+                {"waits", waits},
+                {"path", std::move(positions)},
+                {"directions", std::move(directions)},
+            });
         }
-        paths.push_back(std::move(entry));
     }
 
-    out << nlohmann::ordered_json{{"map", mapName}, {"paths", std::move(paths)}}.dump(2) << '\n';
+    out << nlohmann::ordered_json{{"map", mapName}, {"units", std::move(units)}}.dump(2) << '\n';
 }
 
 }  // namespace pathfinding
