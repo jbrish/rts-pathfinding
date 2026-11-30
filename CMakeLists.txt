@@ -21,8 +21,12 @@ add_library(pathfinding_map src/map.cpp)
 target_include_directories(pathfinding_map PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(pathfinding_map PUBLIC nlohmann_json::nlohmann_json)
 
+add_library(pathfinding src/pathfinding.cpp)
+target_include_directories(pathfinding PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(pathfinding PUBLIC pathfinding_map math_utils)
+
 add_executable(pathfind src/main.cpp)
-target_link_libraries(pathfind PRIVATE pathfinding_map)
+target_link_libraries(pathfind PRIVATE pathfinding)
 
 include(CTest)
 if(BUILD_TESTING)

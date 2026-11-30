@@ -3,6 +3,7 @@
 #include <string>
 
 #include "pathfinding/map.h"
+#include "pathfinding/pathfinding.h"
 
 namespace {
 
@@ -51,6 +52,29 @@ int main(int argc, char* argv[]) {
                   << "  tileset: " << meta.tilesetName << " (" << meta.imageWidth << " x "
                   << meta.imageHeight << ")\n"
                   << "  canvas:  " << meta.canvasWidth << " x " << meta.canvasHeight << "\n";
+
+        const auto toPosition = [](pathfinding::GridIndex index) {
+            return pathfinding::Position{static_cast<int>(index.col), static_cast<int>(index.row)};
+        };
+        const pathfinding::Position start = toPosition(grid.startIndex());
+        for (const auto& targetIndex : grid.targetIndices()) {
+            const pathfinding::Position target = toPosition(targetIndex);
+            std::cout << "\nPath from (" << start.x << ", " << start.y << ") to (" << target.x << ", "
+                      << target.y << ") [x, y]: ";
+
+            const auto path = pathfinding::findPath(grid, start, target);
+            if (!path) {
+                std::cout << "no path\n";
+                pathfinding::printPath(std::cout, grid, nullptr);
+                continue;
+            }
+            std::cout << path->size() - 1 << " moves\n ";
+            for (std::size_t i = 0; i < path->size(); ++i) {
+                std::cout << (i == 0 ? " " : " -> ") << "(" << (*path)[i].x << ", " << (*path)[i].y << ")";
+            }
+            std::cout << "\n";
+            pathfinding::printPath(std::cout, grid, path.get());
+        }
     } catch (const pathfinding::MapLoadError& e) {
         std::cerr << "error: " << e.what() << "\n";
         return 1;
