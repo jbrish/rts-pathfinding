@@ -4,7 +4,6 @@
 #include <cstddef>
 #include <limits>
 #include <queue>
-#include <string>
 
 namespace pathfinding {
 
@@ -97,35 +96,6 @@ std::unique_ptr<std::vector<Position>> findPath(const Grid& grid, Position start
     }
 
     return nullptr;
-}
-
-void printPath(std::ostream& out, const Grid& grid, const std::vector<Position>* path) {
-    std::vector<std::string> rows(grid.height(), std::string(grid.width(), ' '));
-    for (std::size_t row = 0; row < grid.height(); ++row) {
-        for (std::size_t col = 0; col < grid.width(); ++col) {
-            switch (grid.at(row, col)) {
-                case TileType::Ground: rows[row][col] = ' '; break;
-                case TileType::Elevated: rows[row][col] = 'X'; break;
-                case TileType::Start: rows[row][col] = 'S'; break;
-                case TileType::Target: rows[row][col] = 'T'; break;
-            }
-        }
-    }
-
-    if (path) {
-        for (const Position& p : *path) {
-            if (!isOnGrid(grid, p)) continue;
-            char& cell = rows[static_cast<std::size_t>(p.y)][static_cast<std::size_t>(p.x)];
-            if (cell == ' ') cell = 'O';
-        }
-    }
-
-    const std::string border(grid.width() + 2, '-');
-    out << border << '\n';
-    for (const auto& row : rows) {
-        out << '|' << row << "|\n";
-    }
-    out << border << '\n';
 }
 
 }  // namespace pathfinding
