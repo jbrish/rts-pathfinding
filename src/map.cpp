@@ -1,3 +1,7 @@
+/**
+ * @file map.cpp
+ * @brief Map file loading, validation, tile value mapping and Grid construction.
+ */
 #include "pathfinding/map.h"
 
 #include <algorithm>
@@ -14,18 +18,24 @@ namespace pathfinding {
 
 namespace {
 
+/// @brief Largest difference at which a layer value still matches a tile value.
 constexpr double kValueTolerance = 1e-6;
+/// @brief Name of the only layer that is parsed.
 constexpr const char* kWorldLayer = "world";
 
+/// @brief A supported tileset and its tile values.
 struct KnownTileset {
-    const char* name;
-    TilesetValues values;
+    const char* name;      ///< Tileset name as it appears in the map file.
+    TilesetValues values;  ///< Its tile values.
 };
 
+/// @brief Tilesets with a known value-to-TileType mapping.
 constexpr KnownTileset kKnownTilesets[] = {
     {kWoodlandTileset, {-1.0, 3.0, 8.1, 0.5}},
 };
 
+/// @brief Looks up a supported tileset by name.
+/// @return Its tile values, or `nullptr` if the tileset isn't supported.
 const TilesetValues* findTilesetValues(const std::string& name) {
     for (const auto& tileset : kKnownTilesets) {
         if (name == tileset.name) return &tileset.values;
@@ -33,11 +43,16 @@ const TilesetValues* findTilesetValues(const std::string& name) {
     return nullptr;
 }
 
+/// @brief True if `value` is within kValueTolerance of `expected`.
 bool matches(double value, double expected) {
     return std::fabs(value - expected) < kValueTolerance;
 }
 
-// Returns json[key] if it's a positive integer, otherwise throws naming `field`.
+/// @brief Reads `object[key]` as a positive integer.
+/// @param object JSON object to read from.
+/// @param key Key to read.
+/// @param field Field name used in the error message.
+/// @throws MapLoadError if the key is missing, not an integer, or not positive.
 std::size_t requirePositiveInt(const nlohmann::json& object, const char* key, const std::string& field) {
     if (!object.contains(key) || !object.at(key).is_number_integer()) {
         throw MapLoadError("map field '" + field + "' is missing or not an integer");
@@ -49,6 +64,11 @@ std::size_t requirePositiveInt(const nlohmann::json& object, const char* key, co
     return static_cast<std::size_t>(value);
 }
 
+/// @brief Reads `object[key]` as a non-empty array.
+/// @param object JSON object to read from.
+/// @param key Key to read.
+/// @param field Field name used in the error message.
+/// @throws MapLoadError if `object` isn't an object or the key is missing, not an array, or empty.
 const nlohmann::json& requireNonEmptyArray(const nlohmann::json& object, const char* key,
                                            const std::string& field) {
     if (!object.is_object() || !object.contains(key) || !object.at(key).is_array() ||
@@ -58,23 +78,26 @@ const nlohmann::json& requireNonEmptyArray(const nlohmann::json& object, const c
     return object.at(key);
 }
 
-// Formats a target id as its map value, e.g. 1 -> "0.51".
+/// @brief Formats a target id as its map value, for example 1 becomes "0.51".
 std::string targetLabel(const TilesetValues& values, int id) {
     std::ostringstream out;
     out << std::fixed << std::setprecision(2) << values.target + id * kTargetIdStep;
     return out.str();
 }
 
+/// @brief Formats a grid location as "row R, col C" for error messages.
 std::string describe(GridIndex index) {
     return "row " + std::to_string(index.row) + ", col " + std::to_string(index.col);
 }
 
+/// @brief Formats a tile value for error messages.
 std::string formatValue(double value) {
     std::ostringstream out;
     out << value;
     return out.str();
 }
 
+/// @brief Reads the optional descriptive fields from the map, layer and tileset entries.
 MapMetadata readMetadata(const nlohmann::json& map, const nlohmann::json& layer,
                          const nlohmann::json& tileset) {
     MapMetadata metadata;

@@ -1,3 +1,7 @@
+/**
+ * @file math_utils.cpp
+ * @brief Implementation of the integer sum and Manhattan distance.
+ */
 #include "pathfinding/math_utils.h"
 
 #include <cstdlib>

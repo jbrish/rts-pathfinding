@@ -1,3 +1,12 @@
+/**
+ * @file main.cpp
+ * @brief `pathfind` command-line program.
+ *
+ * Usage: `pathfind [map.json] [fail|ground|elevated] [units] [roundrobin|random] [seed]`
+ *
+ * Loads a map, plans the units, prints their paths and a text map, and writes
+ * `data/results/<map>.svg`, `<map>_static.svg` and `<map>.json`.
+ */
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -14,6 +23,7 @@
 
 namespace {
 
+/// @brief Parses "fail", "ground" or "elevated", or returns `std::nullopt`.
 std::optional<pathfinding::InvalidTilePolicy> parsePolicy(const std::string& arg) {
     if (arg == "fail") return pathfinding::InvalidTilePolicy::Fail;
     if (arg == "ground") return pathfinding::InvalidTilePolicy::TreatAsGround;
@@ -21,7 +31,7 @@ std::optional<pathfinding::InvalidTilePolicy> parsePolicy(const std::string& arg
     return std::nullopt;
 }
 
-// Parses an integer >= minimum, or returns std::nullopt.
+/// @brief Parses an integer of at least `minimum`, or returns `std::nullopt`.
 std::optional<long long> parseInteger(const std::string& arg, long long minimum) {
     try {
         std::size_t used = 0;
@@ -32,12 +42,14 @@ std::optional<long long> parseInteger(const std::string& arg, long long minimum)
     return std::nullopt;
 }
 
+/// @brief Parses "roundrobin" or "random", or returns `std::nullopt`.
 std::optional<pathfinding::TargetAssignment> parseAssignment(const std::string& arg) {
     if (arg == "roundrobin") return pathfinding::TargetAssignment::RoundRobin;
     if (arg == "random") return pathfinding::TargetAssignment::Random;
     return std::nullopt;
 }
 
+/// @brief Prints the usage message to stderr.
 void printUsage(const char* program) {
     std::cerr << "usage: " << program << " [map.json] [fail|ground|elevated] [units] [roundrobin|random] [seed]\n"
               << "  map.json    map file to load (default: data/maps/default_map.json)\n"
@@ -47,12 +59,16 @@ void printUsage(const char* program) {
               << "  seed        seed for random assignment (default: 0)\n";
 }
 
+/// @brief Converts a (row, col) grid index to an (x, y) position.
 pathfinding::Position toPosition(pathfinding::GridIndex index) {
     return {static_cast<int>(index.col), static_cast<int>(index.row)};
 }
 
 }  // namespace
 
+/// @brief Entry point.
+/// @return 0 on success (including when no plan is found), 1 if the map can't be loaded or
+///         results can't be written, 2 for bad arguments or an out-of-range unit count.
 int main(int argc, char* argv[]) {
     if (argc > 6) {
         printUsage(argv[0]);

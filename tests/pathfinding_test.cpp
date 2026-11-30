@@ -1,3 +1,7 @@
+/**
+ * @file pathfinding_test.cpp
+ * @brief Tests for findPath().
+ */
 #include <gtest/gtest.h>
 
 #include <string>
@@ -14,7 +18,7 @@ using pathfinding::TileType;
 
 namespace {
 
-// Builds a Grid from rows of characters: '.' ground, '#' elevated, 'S' start, 'T' target.
+/// @brief Builds a Grid from rows of characters: '.' ground, '#' elevated, 'S' start, 'T' target.
 Grid makeGrid(const std::vector<std::string>& rows) {
     std::vector<std::vector<TileType>> tiles;
     GridIndex start{0, 0};
@@ -34,6 +38,7 @@ Grid makeGrid(const std::vector<std::string>& rows) {
     return Grid(tiles, start, targets, {});
 }
 
+/// @brief Converts a (row, col) grid index to an (x, y) position.
 Position toPosition(GridIndex index) {
     return {static_cast<int>(index.col), static_cast<int>(index.row)};
 }

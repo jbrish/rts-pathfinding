@@ -1,3 +1,7 @@
+/**
+ * @file map_test.cpp
+ * @brief Tests for tileTypeFromValue() and parseMap().
+ */
 #include <gtest/gtest.h>
 
 #include <string>
@@ -18,10 +22,12 @@ using pathfinding::tileTypeFromValue;
 
 namespace {
 
+/// @brief A "world" layer using the woodland tileset with the given data.
 json worldLayer(const std::vector<double>& data) {
     return {{"name", "world"}, {"tileset", kWoodlandTileset}, {"data", data}};
 }
 
+/// @brief A woodland tileset entry with the given grid size.
 json woodlandTileset(int width, int height) {
     return {{"name", kWoodlandTileset},
             {"image", kWoodlandTileset},
@@ -31,13 +37,13 @@ json woodlandTileset(int width, int height) {
             {"tileheight", height}};
 }
 
-// Builds a map document in the default_map.json format with a single "world" layer.
+/// @brief Builds a map document in the default_map.json format with a single "world" layer.
 json makeMap(const std::vector<double>& data, int width, int height) {
     return {{"layers", json::array({worldLayer(data)})},
             {"tilesets", json::array({woodlandTileset(width, height)})}};
 }
 
-// 3 columns x 2 rows: start at (0,1), target at (1,2).
+/// @brief 3 columns x 2 rows: start at (0,1), target at (1,2).
 json validMap() {
     return makeMap({-1, 8.1, 3,
                     3, -1, 0.5},

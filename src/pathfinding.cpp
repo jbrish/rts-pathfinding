@@ -1,3 +1,7 @@
+/**
+ * @file pathfinding.cpp
+ * @brief Single-unit A* and prioritized space-time A* for multiple units.
+ */
 #include "pathfinding/pathfinding.h"
 
 #include <algorithm>
@@ -16,45 +20,54 @@ namespace pathfinding {
 
 namespace {
 
+/// @brief Parent index of the start cell in single-unit A*.
 constexpr int kNoParent = -1;
+/// @brief Cost of a cell single-unit A* hasn't reached yet.
 constexpr int kUnreached = std::numeric_limits<int>::max();
 
-// Up, down, left, right.
+/// @brief One-tile moves: up, down, left, right.
 constexpr Position kMoves[] = {{0, -1}, {0, 1}, {-1, 0}, {1, 0}};
 
+/// @brief Single-unit A* open-set entry.
 struct OpenNode {
-    int f;      // g + h
-    int h;      // heuristic distance to target
-    int index;  // y * width + x
+    int f;      ///< g + h.
+    int h;      ///< Heuristic distance to the target.
+    int index;  ///< Cell index, y * width + x.
 };
 
-// Orders the priority queue so the lowest f comes first, breaking ties by lowest h.
+/// @brief Orders OpenNode so the lowest f comes first, breaking ties by lowest h.
 struct WorseThan {
+    /// @brief True if `a` should be expanded after `b`.
     bool operator()(const OpenNode& a, const OpenNode& b) const {
         if (a.f != b.f) return a.f > b.f;
         return a.h > b.h;
     }
 };
 
+/// @brief True if `p` is inside the grid.
 bool isOnGrid(const Grid& grid, Position p) {
     return p.x >= 0 && p.y >= 0 && static_cast<std::size_t>(p.x) < grid.width() &&
            static_cast<std::size_t>(p.y) < grid.height();
 }
 
+/// @brief True if `p` is inside the grid and not Elevated.
 bool isWalkable(const Grid& grid, Position p) {
     return isOnGrid(grid, p) &&
            grid.at(static_cast<std::size_t>(p.y), static_cast<std::size_t>(p.x)) != TileType::Elevated;
 }
 
+/// @brief Converts a (row, col) grid index to an (x, y) position.
 Position toPosition(GridIndex index) {
     return {static_cast<int>(index.col), static_cast<int>(index.row)};
 }
 
-// Tiles and moves claimed by already-planned units, keyed by time step.
+/// @brief Tiles and moves claimed by already-planned units, keyed by time step.
 class ReservationTable {
 public:
+    /// @param cellCount Number of cells in the grid (width * height).
     explicit ReservationTable(long long cellCount) : cellCount_(cellCount) {}
 
+    /// @brief Reserves a unit's cell at each time step from `spawnTime`, and the moves between them.
     void reserve(const std::vector<int>& cells, int spawnTime) {
         for (std::size_t i = 0; i < cells.size(); ++i) {
             const long long t = spawnTime + static_cast<long long>(i);
@@ -66,11 +79,13 @@ public:
         }
     }
 
+    /// @brief True if some unit is on `cell` at time `t`.
     bool isOccupied(int t, int cell) const { return vertices_.count(vertexKey(t, cell)) > 0; }
 
-    // True if some unit moves from `from` to `to`, arriving at time t.
+    /// @brief True if some unit moves from `from` to `to`, arriving at time `t`.
     bool hasMove(int t, int from, int to) const { return edges_.count(edgeKey(t, from, to)) > 0; }
 
+    /// @brief Latest reserved time step.
     int lastTime() const { return lastTime_; }
 
 private:
@@ -85,23 +100,29 @@ private:
     int lastTime_ = 0;
 };
 
+/// @brief Space-time A* open-set entry: a cell at a time step.
 struct TimedNode {
-    int f;
-    int h;
-    int t;
-    int cell;
+    int f;     ///< g + h, where g is time since spawn.
+    int h;     ///< Heuristic distance to the target.
+    int t;     ///< Time step.
+    int cell;  ///< Cell index, y * width + x.
 };
 
+/// @brief Orders TimedNode so the lowest f comes first, breaking ties by lowest h.
 struct TimedWorseThan {
+    /// @brief True if `a` should be expanded after `b`.
     bool operator()(const TimedNode& a, const TimedNode& b) const {
         if (a.f != b.f) return a.f > b.f;
         return a.h > b.h;
     }
 };
 
-// Space-time A* for one unit. Returns the cell at each time step from spawnTime until the
-// unit reaches target, or an empty vector if it can't arrive by `horizon`.
-// The start tile is kept free at each later unit's spawn time (up to lastSpawnTime).
+/// @brief Space-time A* for one unit, avoiding earlier units' reservations.
+///
+/// The start tile is kept free at each later unit's spawn time (up to `lastSpawnTime`).
+///
+/// @return The cell at each time step from `spawnTime` until the unit reaches `targetCell`,
+///         or an empty vector if it can't arrive by time `horizon`.
 std::vector<int> planUnit(const Grid& grid, const ReservationTable& reservations, int startCell,
                           int targetCell, int spawnTime, int lastSpawnTime, int horizon) {
     const int width = static_cast<int>(grid.width());
@@ -164,8 +185,16 @@ std::vector<int> planUnit(const Grid& grid, const ReservationTable& reservations
     return {};
 }
 
-// Target id for each unit. Uses only std::mt19937 (whose output is fixed by the standard)
-// so a seed gives the same assignment on every platform.
+/// @brief Picks a target id for each unit.
+///
+/// Uses only `std::mt19937`, whose output is fixed by the C++ standard, so a seed gives the
+/// same assignment on every platform.
+///
+/// @param unitCount Number of units.
+/// @param targetIds Usable target ids; each gets at least one unit when `unitCount >= targetIds.size()`.
+/// @param assignment Round-robin or random pairing.
+/// @param seed Seed for random pairing.
+/// @return Target id for each unit, in spawn order.
 std::vector<int> assignTargets(int unitCount, const std::vector<int>& targetIds, TargetAssignment assignment,
                                unsigned seed) {
     const auto targetCount = static_cast<int>(targetIds.size());

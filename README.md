@@ -6,7 +6,7 @@ A C++17 multi-unit pathfinder for real-time strategy maps made with the RiskyLab
 
 ## Build and Run
 
-Prerequisites: CMake 3.20 or newer, Ninja, and a C++17 compiler. The first configure downloads GoogleTest and nlohmann/json, so it needs network access. Run all commands from the repository root.
+Prerequisites: CMake 3.20 or newer, Ninja, and a C++17 compiler. The first configure downloads GoogleTest and nlohmann/json, so it needs network access. [Doxygen](https://www.doxygen.nl) is optional and only needed for the API documentation. Run all commands from the repository root.
 
 ```sh
 cmake -S . -B build -G Ninja
@@ -25,6 +25,17 @@ Usage: `./build/pathfind [map.json] [fail|ground|elevated] [units] [roundrobin|r
 - `seed`: the seed for `random` pairing. Default: `0`.
 
 Exit codes: `0` success (including when no plan is found), `1` map load error or results not written, `2` bad arguments or unit count out of range.
+
+### API Documentation
+
+The headers and sources use Doxygen comments. If Doxygen was installed when CMake configured, the `docs` target writes HTML to `build/docs/html/`, with this README as the main page:
+
+```sh
+cmake --build build --target docs
+open build/docs/html/index.html
+```
+
+`open` is the macOS command; use `xdg-open` on Linux. If Doxygen is installed after the first configure, run `cmake -S . -B build -G Ninja` again so the `docs` target is created.
 
 ## Sample Output
 
@@ -121,6 +132,7 @@ Each run's JSON file (for example `data/results/default_map_multi_target.json`) 
 **Build**
 - CMake with Ninja and C++17. Each part of the code is its own library (`math_utils`, `pathfinding_map`, `pathfinding`, `visualization`), so tests link only what they need.
 - Third-party libraries are downloaded by CMake when you configure, so nothing needs to be installed beforehand.
+- API documentation uses Doxygen comments (`/** ... */` blocks with `@brief`, `@param`, `@return` and `@throws`) in every header and source file. The `docs` target is built with CMake's `doxygen_add_docs`, so the Doxygen settings live in `CMakeLists.txt` and there's no separate Doxyfile. It's only created when Doxygen is found, so the normal build never needs Doxygen.
 
 **Map parsing**
 - Only the layer named `world` is read. Any other layer prints `Ignoring layer '<name>'`. A map with no `world` layer is an error.

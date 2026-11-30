@@ -1,3 +1,7 @@
+/**
+ * @file math_utils_test.cpp
+ * @brief Tests for add().
+ */
 #include <gtest/gtest.h>
 
 #include "pathfinding/math_utils.h"

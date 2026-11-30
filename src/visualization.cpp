@@ -1,3 +1,7 @@
+/**
+ * @file visualization.cpp
+ * @brief Text map printer, SVG writer and movement JSON writer.
+ */
 #include "pathfinding/visualization.h"
 
 #include <algorithm>
@@ -10,36 +14,49 @@ namespace pathfinding {
 
 namespace {
 
-// SVG layout and colors.
-constexpr int kTileSize = 20;      // pixels per tile
-constexpr int kPadding = 2;        // keeps the boundary stroke inside the image
-constexpr int kHeaderHeight = 24;  // strip above the grid for the time step label
+/// @brief Pixels per tile in the SVG.
+constexpr int kTileSize = 20;
+/// @brief Margin that keeps the boundary stroke inside the image.
+constexpr int kPadding = 2;
+/// @brief Height of the strip above the grid for the time step label.
+constexpr int kHeaderHeight = 24;
+/// @brief Animation speed in time steps per second.
 constexpr double kStepsPerSecond = 8.0;
+/// @brief Fill of ground tiles.
 constexpr const char* kGroundColor = "#ffffff";
+/// @brief Fill of elevated tiles.
 constexpr const char* kElevatedColor = "#2e7d32";
+/// @brief Outline of every tile.
 constexpr const char* kTileOutlineColor = "#d9d9d9";
+/// @brief Color of the grid boundary.
 constexpr const char* kBoundaryColor = "#000000";
-constexpr const char* kRouteColor = "#1f5fd6";  // start, target, and path
+/// @brief Color of the start, targets and paths.
+constexpr const char* kRouteColor = "#1f5fd6";
+/// @brief Fill of the animated units.
 constexpr const char* kUnitColor = "#e8710a";
 
+/// @brief True if `p` is inside the grid.
 bool isOnGrid(const Grid& grid, Position p) {
     return p.x >= 0 && p.y >= 0 && static_cast<std::size_t>(p.x) < grid.width() &&
            static_cast<std::size_t>(p.y) < grid.height();
 }
 
-// Pixel coordinate of a tile's center along one axis.
+/// @brief Pixel coordinate of a tile's center along one axis.
 double tileCenter(int index) {
     return index * kTileSize + kTileSize / 2.0;
 }
 
+/// @brief Converts a (row, col) grid index to an (x, y) position.
 Position toPosition(GridIndex index) {
     return {static_cast<int>(index.col), static_cast<int>(index.row)};
 }
 
+/// @brief Time step at which the unit reaches its target.
 int arrivalTime(const UnitPlan& plan) {
     return plan.spawnTime + static_cast<int>(plan.path.size()) - 1;
 }
 
+/// @brief Name of the step from `from` to `to`: "up", "down", "left", "right", "wait" or "invalid".
 const char* directionName(Position from, Position to) {
     if (to == from) return "wait";
     if (to.x == from.x + 1 && to.y == from.y) return "right";
@@ -49,18 +66,19 @@ const char* directionName(Position from, Position to) {
     return "invalid";
 }
 
+/// @brief Position as a `{"x", "y"}` JSON object.
 nlohmann::ordered_json toJson(Position p) {
     return {{"x", p.x}, {"y", p.y}};
 }
 
-// Animation helper: start of frame k as a fraction of the loop.
+/// @brief Start of frame `frame` as a fraction of the animation loop.
 std::string keyTime(int frame, int frameCount) {
     std::ostringstream out;
     out << static_cast<double>(frame) / frameCount;
     return out.str();
 }
 
-// Discrete visibility animation: visible during frames [first, last], hidden otherwise.
+/// @brief Writes a discrete SMIL animation that shows an element during frames `[first, last]`.
 void writeVisibilityAnimation(std::ostream& out, int first, int last, int frameCount, const std::string& dur) {
     std::string values;
     std::string keyTimes;
