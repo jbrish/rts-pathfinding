@@ -11,7 +11,6 @@ target_link_libraries(math_utils_test PRIVATE math_utils GTest::gtest_main)
 
 add_executable(map_test map_test.cpp)
 target_link_libraries(map_test PRIVATE pathfinding_map GTest::gtest_main)
-target_compile_definitions(map_test PRIVATE RTS_DATA_DIR="${PROJECT_SOURCE_DIR}/data")
 
 include(GoogleTest)
 gtest_discover_tests(math_utils_test)

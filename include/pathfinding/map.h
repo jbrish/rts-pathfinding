@@ -13,17 +13,21 @@ namespace pathfinding {
 // Kind of tile stored in a Grid cell.
 enum class TileType { Ground, Elevated, Start, Target };
 
-// Raw values used for each TileType in the map file's layer data.
-// These live outside the enum because C++ enums can't hold fractional values.
-namespace tile_value {
-constexpr double kGround = -1.0;
-constexpr double kElevated = 3.0;
-constexpr double kStart = 8.1;
-constexpr double kTarget = 0.5;
-}  // namespace tile_value
+// Tilesets with a known value-to-TileType mapping.
+constexpr const char* kWoodlandTileset = "MapEditor Tileset_woodland.png";
 
-// Maps a raw layer value to its TileType, or std::nullopt if it matches none.
-std::optional<TileType> tileTypeFromValue(double value);
+// Raw layer-data values for each TileType within one tileset.
+// These live outside the enum because C++ enums can't hold fractional values.
+struct TilesetValues {
+    double ground;
+    double elevated;
+    double start;
+    double target;
+};
+
+// Maps a raw layer value to its TileType for the given tileset (matching within 1e-6).
+// Returns std::nullopt if the value matches no TileType or the tileset is unsupported.
+std::optional<TileType> tileTypeFromValue(double value, const std::string& tileset);
 
 // What to do with layer values that don't match any TileType.
 enum class InvalidTilePolicy { TreatAsGround, TreatAsElevated, Fail };
@@ -86,8 +90,10 @@ private:
 Grid loadMap(const std::string& path, InvalidTilePolicy policy = InvalidTilePolicy::Fail);
 
 // Validates a parsed map document and builds a Grid from it.
-// Grid size is tilesets[0].tilewidth columns x tilesets[0].tileheight rows, filled
-// row-major from layers[0].data. Requires exactly one Start and at least one Target.
+// Reads the layer named "world" (printing a message for any other layers) and the
+// tilesets entry whose name matches that layer's "tileset". Grid size is that tileset's
+// tilewidth columns x tileheight rows, filled row-major from the world layer's data.
+// Requires a supported tileset, exactly one Start, and at least one Target.
 // Throws MapLoadError on any validation failure.
 Grid parseMap(const nlohmann::json& map, InvalidTilePolicy policy = InvalidTilePolicy::Fail);
 

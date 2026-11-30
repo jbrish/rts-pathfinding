@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <fstream>
+#include <iostream>
 #include <sstream>
 #include <utility>
 
@@ -12,6 +13,23 @@ namespace pathfinding {
 namespace {
 
 constexpr double kValueTolerance = 1e-6;
+constexpr const char* kWorldLayer = "world";
+
+struct KnownTileset {
+    const char* name;
+    TilesetValues values;
+};
+
+constexpr KnownTileset kKnownTilesets[] = {
+    {kWoodlandTileset, {-1.0, 3.0, 8.1, 0.5}},
+};
+
+const TilesetValues* findTilesetValues(const std::string& name) {
+    for (const auto& tileset : kKnownTilesets) {
+        if (name == tileset.name) return &tileset.values;
+    }
+    return nullptr;
+}
 
 bool matches(double value, double expected) {
     return std::fabs(value - expected) < kValueTolerance;
@@ -64,11 +82,13 @@ MapMetadata readMetadata(const nlohmann::json& map, const nlohmann::json& layer,
 
 }  // namespace
 
-std::optional<TileType> tileTypeFromValue(double value) {
-    if (matches(value, tile_value::kGround)) return TileType::Ground;
-    if (matches(value, tile_value::kElevated)) return TileType::Elevated;
-    if (matches(value, tile_value::kStart)) return TileType::Start;
-    if (matches(value, tile_value::kTarget)) return TileType::Target;
+std::optional<TileType> tileTypeFromValue(double value, const std::string& tileset) {
+    const TilesetValues* values = findTilesetValues(tileset);
+    if (!values) return std::nullopt;
+    if (matches(value, values->ground)) return TileType::Ground;
+    if (matches(value, values->elevated)) return TileType::Elevated;
+    if (matches(value, values->start)) return TileType::Start;
+    if (matches(value, values->target)) return TileType::Target;
     return std::nullopt;
 }
 
@@ -102,14 +122,47 @@ Grid loadMap(const std::string& path, InvalidTilePolicy policy) {
 }
 
 Grid parseMap(const nlohmann::json& map, InvalidTilePolicy policy) {
-    // Structure.
-    const auto& layer = requireNonEmptyArray(map, "layers", "layers").at(0);
-    const auto& data = requireNonEmptyArray(layer, "data", "layers[0].data");
-    const auto& tileset = requireNonEmptyArray(map, "tilesets", "tilesets").at(0);
+    // World layer.
+    const nlohmann::json* worldLayer = nullptr;
+    for (const auto& layer : requireNonEmptyArray(map, "layers", "layers")) {
+        const std::string name = layer.is_object() ? layer.value("name", "") : "";
+        if (name == kWorldLayer && !worldLayer) {
+            worldLayer = &layer;
+        } else {
+            std::cout << "Ignoring layer '" << name << "' (only '" << kWorldLayer << "' is parsed)\n";
+        }
+    }
+    if (!worldLayer) {
+        throw MapLoadError(std::string("map has no '") + kWorldLayer + "' layer");
+    }
+    const auto& layer = *worldLayer;
+    const auto& data = requireNonEmptyArray(layer, "data", "world.data");
+    if (!layer.contains("tileset") || !layer.at("tileset").is_string()) {
+        throw MapLoadError("map field 'world.tileset' is missing or not a string");
+    }
+    const std::string tilesetName = layer.at("tileset").get<std::string>();
+
+    // Tileset: the tilesets entry named by the world layer.
+    const nlohmann::json* tilesetEntry = nullptr;
+    for (const auto& entry : requireNonEmptyArray(map, "tilesets", "tilesets")) {
+        if (entry.is_object() && entry.value("name", "") == tilesetName) {
+            tilesetEntry = &entry;
+            break;
+        }
+    }
+    if (!tilesetEntry) {
+        throw MapLoadError("tileset '" + tilesetName + "' used by the world layer is not in 'tilesets'");
+    }
+    const auto& tileset = *tilesetEntry;
+    const TilesetValues* tileValues = findTilesetValues(tilesetName);
+    if (!tileValues) {
+        throw MapLoadError("unsupported tileset '" + tilesetName + "'");
+    }
 
     // Dimensions.
-    const std::size_t width = requirePositiveInt(tileset, "tilewidth", "tilesets[0].tilewidth");
-    const std::size_t height = requirePositiveInt(tileset, "tileheight", "tilesets[0].tileheight");
+    const std::string tilesetField = "tilesets['" + tilesetName + "'].";
+    const std::size_t width = requirePositiveInt(tileset, "tilewidth", tilesetField + "tilewidth");
+    const std::size_t height = requirePositiveInt(tileset, "tileheight", tilesetField + "tileheight");
 
     // Size.
     if (data.size() != width * height) {
@@ -132,7 +185,7 @@ Grid parseMap(const nlohmann::json& map, InvalidTilePolicy policy) {
             }
 
             const double value = cell.get<double>();
-            std::optional<TileType> type = tileTypeFromValue(value);
+            std::optional<TileType> type = tileTypeFromValue(value, tilesetName);
             if (!type) {
                 switch (policy) {
                     case InvalidTilePolicy::TreatAsGround:
@@ -162,10 +215,10 @@ Grid parseMap(const nlohmann::json& map, InvalidTilePolicy policy) {
 
     // Start / target presence.
     if (!start) {
-        throw MapLoadError("map has no start tile (value " + formatValue(tile_value::kStart) + ")");
+        throw MapLoadError("map has no start tile (value " + formatValue(tileValues->start) + ")");
     }
     if (targets.empty()) {
-        throw MapLoadError("map has no target tile (value " + formatValue(tile_value::kTarget) + ")");
+        throw MapLoadError("map has no target tile (value " + formatValue(tileValues->target) + ")");
     }
 
     return Grid(std::move(tiles), *start, std::move(targets), readMetadata(map, layer, tileset));
